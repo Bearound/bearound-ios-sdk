@@ -723,6 +723,24 @@ location authorisation before it will reveal the connected access point. `.whenI
 enough while your app is in the foreground; **`.always` is what keeps it coming in the
 background**, where devices spend most of their time.
 
+**Which level do you need?**
+
+| Your goal | Location level |
+|---|---|
+| Beacon detection with the app open or in the background | None: the Bluetooth eye runs on the Bluetooth permission |
+| Wi-Fi observations while the app is open | When In Use |
+| Wake-up after a force-quit and Wi-Fi observations in the background | Always |
+
+**What the user sees.** iOS presents location as a system prompt. When your app asks for
+Always, the first prompt offers "Allow While Using App", and the choice to keep Always is
+presented by iOS as a second prompt. iOS shows each prompt once: after that, the user
+changes the level in Settings.
+
+**When to ask.** Request it from the feature that benefits from it (for example, when the
+user turns on in-store offers), after your own screen explaining why, rather than in the
+first-launch sequence. Beacon detection through the Bluetooth eye keeps working at every
+level.
+
 **Check Permission Status:**
 ```swift
 if BeAroundSDK.isLocationAvailable() {
