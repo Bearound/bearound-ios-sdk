@@ -34,7 +34,7 @@ The iOS 13 requirement is the native CocoaPods source minimum. Wrappers and preb
 
 ## Getting a business token
 
-The business token authenticates your app's uploads and associates observations with your business. The BeAround team provides it with your Control Hub account. Ask your BeAround contact or email [contact@bearound.com](mailto:contact@bearound.com) if you need one.
+The business token authenticates your app's uploads and associates observations with your business. The BeAround team provides it with your Control Hub account. Ask your BeAround contact or email [admin@bearound.io](mailto:admin@bearound.io) if you need one.
 
 Supply the token through your build configuration. Keep it out of source control and logs. A callback with beacon observations establishes reception. Check a successful nonempty sync separately to verify delivery.
 
@@ -342,4 +342,4 @@ Distributed under the [MIT License](LICENSE).
 
 ## Support
 
-For integration questions, contact [contact@bearound.com](mailto:contact@bearound.com) or open an [issue](https://github.com/Bearound/bearound-ios-sdk/issues). Include the native SDK version, iOS version, permission state and reproduction steps. Review diagnostics before sharing and remove credentials, coordinates and personal identifiers.
+For integration questions, contact [admin@bearound.io](mailto:admin@bearound.io) or open an [issue](https://github.com/Bearound/bearound-ios-sdk/issues). Include the native SDK version, iOS version, permission state and reproduction steps. Review diagnostics before sharing and remove credentials, coordinates and personal identifiers.
