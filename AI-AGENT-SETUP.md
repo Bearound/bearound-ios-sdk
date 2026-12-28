@@ -12,17 +12,14 @@ Push Token", "Advanced Background Integration", "Basic Usage" (Quick Start), and
 "Terminated App Detection" — then do ALL of the following (follow the README Quick
 Start; the steps below refine it).
 
-1. Install: add `pod 'BearoundSDK', '~> 3.4'` to the Podfile, run `pod install`, and
+1. Install: add `pod 'BearoundSDK', '~> 3.18'` to the Podfile, run `pod install`, and
    open the generated `.xcworkspace`. CocoaPods only — no Swift Package Manager yet.
 
 2. AppDelegate wiring. Put ALL of this inside
    application(_:didFinishLaunchingWithOptions:), before it returns:
-   - BeAroundSDK.shared.registerBackgroundTasks() FIRST — it touches the singleton
-     synchronously, which re-arms scanning during state restoration; deferring it
-     loses the terminated/background relaunch event.
-   - application.setMinimumBackgroundFetchInterval(UIApplication.backgroundFetchIntervalMinimum)
-     — REQUIRED to arm the `fetch` background mode; without it iOS never calls
-     performFetch and the declared mode is dead.
+   - Call BackgroundTaskManager.shared.registerTasks() before accessing BeAroundSDK.shared.
+     Then call BeAroundSDK.shared.registerBackgroundTasks() synchronously at launch,
+     as shown in the README. Use BGTaskScheduler for background tasks.
    - application.registerForRemoteNotifications() (the silent-push wake vector).
    - UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound])
      { _, _ in } AND set UNUserNotificationCenter.current().delegate = self (make
@@ -55,10 +52,8 @@ Start; the steps below refine it).
    - didFailToRegisterForRemoteNotificationsWithError -> log it. Before the Push
      Notifications capability is enabled this fires with "no valid aps-environment" —
      that is EXPECTED, not a bug to chase.
-   - performFetchWithCompletionHandler ->
-     BeAroundSDK.shared.performBackgroundFetch { completionHandler($0 ? .newData : .noData) }
-     (this is what the setMinimumBackgroundFetchInterval call above arms — wire both or
-     neither).
+   - Preserve any existing legacy background-fetch handler. See the legacy fetch
+     section of docs/INTEGRATION.md if the host still uses this API.
    - handleEventsForBackgroundURLSession ->
      BeAroundSDK.shared.handleBackgroundURLSessionEvents(identifier:completionHandler:).
    - didReceiveRemoteNotification(_:fetchCompletionHandler:) is OPTIONAL/redundant —
@@ -126,13 +121,12 @@ Start; the steps below refine it).
      (beacon detection is UNAFFECTED — region monitoring is the wake-up mechanism,
      not a data source); collectWifi: false drops the access points.
 
-4. Location eye (force-quit survival). Bluetooth-only detection works without it, but
-   iOS PURGES the Bluetooth eye on a USER force-quit (swipe-kill from the app switcher).
-   So if this app must keep waking AFTER the user swipe-kills it, step 4 is REQUIRED,
-   not optional for that case: call BeAroundSDK.shared.requestLocationAuthorization(.always)
-   before startScanning() (see "Terminated App Detection") AND add the two
-   NSLocation*UsageDescription keys from step 3. Only CoreLocation region monitoring
-   (Location "Always") survives a user force-quit.
+4. Location and relaunch. Bluetooth detection can work without location access.
+   If the app needs region monitoring, include both location usage descriptions.
+   Explain the feature and request the appropriate authorization from the foreground UI.
+   Check Always and Precise Location before relying on beacon-region events. Test
+   background execution, system termination and a user swipe separately. Never
+   promise automatic relaunch after a force-quit.
 
 5. Verify — agent-achievable, offline ONLY. `plutil -lint` validates XML SYNTAX only:
    it prints OK on a plist that has just 1 of the 5 modes and zero BGTask ids, so it
