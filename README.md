@@ -17,7 +17,7 @@ BearoundSDK provides BLE beacon detection and indoor location technology for iOS
 
 > **Version 2.0 Breaking Changes**: Complete SDK rewrite with new architecture. See migration guide below.
 > **Version 2.3 Breaking Changes**: `foregroundScanInterval`/`backgroundScanInterval` replaced by `scanPrecision` (`.high`/`.medium`/`.low`). See Advanced Configuration.
-> **Version 3.0 Breaking Changes**: GPS coordinate capture removed. `BeAroundLocationCapture` struct and `didStartLocationCapture` / `didCompleteLocationCapture` delegate methods deleted. Beacon presence (region monitoring + ranging) and the BLE eye remain fully functional. New `requestLocationAuthorization(_:)` API replaces ad-hoc CoreLocation calls in host apps. See [CHANGELOG](CHANGELOG.md) for migration notes.
+> **Version 3.0 migration** removed the old `BeAroundLocationCapture` type and its start and completion callbacks. Current versions can include coordinates in the payload. See [Location and beacon detection](#location-and-beacon-detection) and the [changelog](CHANGELOG.md).
 
 ## Topics
 
@@ -40,16 +40,13 @@ BearoundSDK provides BLE beacon detection and indoor location technology for iOS
 - **Swift**: 5.0+
 - **Xcode**: 11.0+
 - **Bluetooth** — the primary detection path (Bluetooth eye). No Location permission is required for foreground/background detection.
-- **Location "Always"** — optional. Unlocks the Location eye (force-quit survival via region monitoring); see [Terminated App Detection](#terminated-app-detection).
+- **Location** is optional for Bluetooth detection. The SDK uses Always authorization and Precise Location for beacon region monitoring. See [Runtime Permissions](#runtime-permissions).
 
-Installing via CocoaPods needs nothing extra to reach iOS 13 — the pod is source-based, so
-the SDK compiles at *your* app's deployment target. If you ship a **pre-built
-`BearoundSDK.xcframework`** instead, it must be built at `13.0`: a framework compiled for a
-newer OS links Swift-Foundation symbols that older iOS does not have, and the host app dies
-at launch with `dyld: Symbol not found` — the install reports success and the icon just
-bounces. Validated on an iPhone 7 running iOS 15.8; the full checklist, including how to
-drive an iOS-15 device from the CLI, is in
-[docs/LEGACY-IOS-DEVICES.md](docs/LEGACY-IOS-DEVICES.md).
+The podspec declares iOS 13. Check the deployment targets your installed Xcode supports.
+For example, Xcode 27.3 requires iOS 15 or later when building for the simulator.
+If you support older devices, use a compatible toolchain and check the deployment target
+of every embedded framework. A framework built for a newer OS can fail at launch on an
+older device with `dyld: Symbol not found`. See the [legacy device checklist](docs/LEGACY-IOS-DEVICES.md).
 
 ### Installation
 
@@ -89,7 +86,7 @@ Open [`AI-AGENT-SETUP.md`](./AI-AGENT-SETUP.md) and click the **copy icon** on i
 
 - **Xcode → Push Notifications capability** on your app target, signed with **your** push-enabled App ID / provisioning profile. Set `aps-environment` to `development` for Debug and `production` for Release — see [Push Notifications & Push Token](#push-notifications--push-token).
 - **Xcode → Background Modes capability** → enable **Remote notifications** (plus **Location updates** and **Uses Bluetooth LE accessories**).
-- **On device:** grant **Always** location and turn on **Background App Refresh**.
+- **On device**, enable Background App Refresh for background tests. Test Always and Precise Location when your app needs beacon region monitoring.
 
 Prefer to wire it by hand? Everything the prompt references is spelled out in the sections below.
 
@@ -111,7 +108,7 @@ stops with `stopScanning()`. In foreground the device also interleaves an iBeaco
 frame with a reserved major (`65535`) so nearby devices' region monitoring can fire on
 its proximity; that frame is filtered out of detection on every receive path.
 
-If you opt into the **Location eye** (force-quit survival — see [Terminated App Detection](#terminated-app-detection)), also add:
+For foreground location requests, include `NSLocationWhenInUseUsageDescription`. Add `NSLocationAlwaysAndWhenInUseUsageDescription` if you also request Always. Describe your actual use of location in these strings.
 
 ```xml
 <key>NSLocationWhenInUseUsageDescription</key>
@@ -144,31 +141,17 @@ usually handles that with automatic signing. If your provisioning profile is man
 manually, regenerate it after enabling the capability, otherwise the build installs but iOS
 silently returns nothing.
 
-**2. Request location authorisation** — iOS will not reveal the access point without it:
+**2. Request location authorization** when the user enables a feature that needs it.
 
 ```swift
-BeAroundSDK.shared.requestLocationAuthorization(.always)
+BeAroundSDK.shared.requestLocationAuthorization(.whenInUse)
 ```
 
-> ### ⚠️ `.whenInUse` collects Wi-Fi only while your app is open
->
-> Both levels unlock the access point, but not for the same amount of time. With
-> `.whenInUse`, iOS stops revealing it once your app is backgrounded — it returns `nil`, not
-> an error, so the SDK simply reports no Wi-Fi and nothing anywhere says why.
->
-> Devices spend most of their time in the background, so "foreground only" means "rarely".
-> If you test by hand with the app open, it will look perfect.
->
-> `.always` is what keeps the collection alive in the background — and if you already
-> enabled the [Location eye](#the-two-eyes) for force-quit survival, you are asking for it
-> anyway. Requesting `.always` purely for Wi-Fi, on an app that does not need the Location
-> eye, is a real prompt with a real refusal rate: decide it deliberately.
-
-`.whenInUse` is enough here. If you already call `.always` for the Location eye, you are
-covered and there is nothing else to do.
-
-**Nothing degrades if you skip either step** — iOS returns nothing, the SDK omits the fields,
-and detection, background behaviour and every other payload field are unaffected.
+With the location-based Wi-Fi access path, enable Precise Location and test on a connected device.
+When In Use covers foreground use. For background observations, test the Always path separately.
+An entitlement and permission alone cannot guarantee a connected access point or a background
+callback. If iOS returns no access point, the SDK omits the Wi-Fi fields. Bluetooth detection
+can continue.
 
 The identity that matters is `apId`: a one-way SHA-256 hash of the access point's hardware
 address, canonicalised so that the same router yields the same identifier on iOS and on
@@ -214,6 +197,8 @@ On iOS only the network the device is joined to is visible. `configure(collectWi
 `collectLocation: false` or disabling visit detection switch it off.
 
 #### Dwell sampling
+
+This feature is listed under [Unreleased](CHANGELOG.md#unreleased). The iOS 3.18.0 framework packaged with the [Unity SDK](https://github.com/Bearound/bearound-unity-sdk) predates it.
 
 On places configured for it, the SDK confirms a stay with a short series of fresh location fixes
 after the device enters the place's geofence, one `/ingest` request per fix
@@ -327,7 +312,7 @@ BeAroundSDK.shared.configure(
 )
 ```
 
-**What the interval means — read carefully.** The value is only the *earliest* the system may run the task ("requests an execution no earlier than the configured interval"). iOS alone decides when — and whether — the task actually executes, based on app usage, battery, and system conditions. Execution can happen much later than the interval, may be skipped in some cycles, and never happens after the user force-quits the app. This layer is **best effort and complementary**: CoreBluetooth + CoreLocation remain the primary detection mechanisms, and this feature does not keep the SDK or the process permanently alive.
+**Scheduling.** The interval sets the earliest time the task may run. iOS decides whether and when to schedule it based on app usage, battery and system conditions. Do not rely on periodic execution after a user force-quit. CoreBluetooth and CoreLocation remain the primary detection paths.
 
 **What one execution does.** The task always re-arms the next attempt first. Then, honoring the host's intent and the device state: if the host called `stopScanning()`, it only drains pending data (never arms a scan); in Low Power Mode or serious/critical thermal state it never opens a new scan window (at most synchronizes what's already collected); otherwise it revives the BLE scan if iOS dropped it (or refreshes a live one), waits up to `periodicScanDuration` for data, and syncs through the SDK's normal single-flight pipeline — same persistence, same batching, same background `URLSession`.
 
@@ -605,17 +590,17 @@ func application(_ application: UIApplication, performFetchWithCompletionHandler
 
 #### Background Execution Summary
 
-The SDK uses multiple mechanisms to ensure beacon data is synced even when the app is closed:
+The SDK can use the following mechanisms to sync beacon data in the background.
 
 | Mechanism | Trigger | Permission required | Reliability |
 |-----------|---------|--------------------|-------------|
-| **CoreBluetooth State Restoration** | iOS detects BLE advertisement with Bearound service UUID | **Bluetooth only** | High — works when terminated by iOS, **independent of Location** |
-| **CoreLocation Region Monitoring** | iOS detects beacon region entry/exit | Location "Always" | High — works when terminated, survives force-quit |
+| **CoreBluetooth State Restoration** | BLE advertisement with the Bearound service UUID | Bluetooth | May restore the app after system termination |
+| **CoreLocation Region Monitoring** | Beacon region entry or exit | Always and Precise Location | iOS controls background delivery and relaunch |
 | **Background Fetch** | iOS periodically wakes app | — | Low — not guaranteed timing |
 | **BGTaskScheduler** (`io.bearound.sdk.sync` / `io.bearound.sdk.processing`) | iOS schedules when resources available | — | Medium — opportunistic |
 | **Silent push** (Bearound `content-available` push) | Backend pushes to the device's APNs token | Push Notifications capability | Medium — subject to APNs/iOS budget |
 
-**Note**: When the user force-quits the app (swipe up from app switcher), iOS **purges CoreBluetooth State Restoration** — the Bluetooth eye stops until the next manual launch. Only CoreLocation region monitoring (Location eye, "Always") survives a user force-quit. See [Known Limitations](#known-limitations).
+A user force-quit can prevent background relaunch until the next manual launch. See [Known Limitations](#known-limitations).
 
 ### Basic Usage
 
@@ -701,46 +686,55 @@ BeAroundSDK.shared.stopScanning()
 ```
 
 **Important Notes:**
-- Bluetooth is the primary detection path; Location is only needed for the Location eye (force-quit survival)
+- Bluetooth detection can run without Location authorization. Location access enables additional features described below.
 - The SDK automatically handles background/foreground transitions
 - Use `configure()` only once during app lifecycle
 
 #### Runtime Permissions
 
-**Bluetooth (primary):** there is no runtime request API — iOS prompts automatically the first time the app creates a `CBCentralManager`, which happens on the first access to `BeAroundSDK.shared` (see the note in Required Permissions).
-
-**Location (optional — Location eye):** request it through the SDK, not with your own `CLLocationManager`:
+iOS can show the Bluetooth prompt when the SDK first creates its central manager.
+In the quick start this can happen during app launch, when the app first accesses
+`BeAroundSDK.shared`. Request location separately when the user enables the relevant feature.
 
 ```swift
-// Opt into the Location eye (force-quit survival). Requires the NSLocation*
-// keys in Info.plist. No-op if already granted at the requested level.
-BeAroundSDK.shared.requestLocationAuthorization(.always)
-// or .whenInUse for foreground-only ranging
+// Request foreground access from a user action.
+BeAroundSDK.shared.requestLocationAuthorization(.whenInUse)
+
+// Read the resulting state after the user responds or returns from Settings.
+let sdk = BeAroundSDK.shared
+print(BeAroundSDK.authorizationStatus())
+print(sdk.detectionReadiness.rawValue)
+print(sdk.diagnostics().bluetoothState)
 ```
 
-The same call unlocks [Wi-Fi observations](#wi-fi-observations-optional) — iOS requires
-location authorisation before it will reveal the connected access point. `.whenInUse` is
-enough while your app is in the foreground; **`.always` is what keeps it coming in the
-background**, where devices spend most of their time.
+For background region monitoring, explain why the feature needs it and request
+`BeAroundSDK.shared.requestLocationAuthorization(.always)`. Check the resulting authorization.
+The request is asynchronous and the user may keep When In Use.
 
-**Check Permission Status:**
-```swift
-if BeAroundSDK.isLocationAvailable() {
-    let status = BeAroundSDK.authorizationStatus()
-    switch status {
-    case .authorizedAlways:
-        print("✅ Location eye fully enabled (survives force-quit)")
-    case .authorizedWhenInUse:
-        print("⚠️ Location eye limited to foreground ranging")
-    case .denied, .restricted:
-        print("ℹ️ Bluetooth-only mode (no force-quit survival)")
-    case .notDetermined:
-        print("⏳ Not requested yet")
-    @unknown default:
-        break
-    }
-}
-```
+#### Location and beacon detection
+
+| Device state | What to expect |
+| --- | --- |
+| Bluetooth allowed, Location denied or disabled | CoreBluetooth can detect supported BLE advertisements. The app cannot rely on CoreLocation ranging, region events or a current position. |
+| When In Use with Precise Location | CoreLocation can range beacons in the foreground. The SDK does not arm its background region monitor at this level. |
+| Always with Precise Location | The SDK can monitor beacon regions. iOS controls when the app runs in the background. |
+| Precise Location off on iOS 14 or later | [Reduced accuracy](https://developer.apple.com/documentation/corelocation/cllocationmanager/accuracyauthorization) disables CoreLocation ranging and region monitoring. Bluetooth can still work and an authorized position may be approximate. |
+| Bluetooth denied or restricted and no usable CoreLocation ranging | `detectionReadiness` reports `.blind`. |
+
+Readiness describes permission and background capabilities. Check the actual radio state
+and `didUpdateBeacons` to confirm observations. A powered-off radio cannot detect a beacon.
+
+**Coordinates in a normal beacon upload** come from the last valid position CoreLocation
+makes available to the SDK when `collectLocation` is enabled (the default). Reading this
+cache does not start GPS updates. The `location` block may be absent even with permission.
+Its `timestamp` is the time of the fix in Unix milliseconds. Compare it with the sighting
+time before using the coordinates. The beacon's `accuracy` estimates distance to the beacon.
+
+Configured visit detection can request a fresh position. [Dwell sampling](#dwell-sampling)
+can also start location updates at configured places. Set `collectLocation: false` to
+disable coordinate collection and these location-based visit features. Bluetooth detection
+and authorized beacon region monitoring remain available. [Wi-Fi observations](#wi-fi-observations-optional)
+have their own switch and capability.
 
 ### Advanced Configuration
 
@@ -756,25 +750,17 @@ BeAroundSDK.shared.configure(
 )
 ```
 
-> **On iOS the BLE radio scans continuously in all precisions.** iOS performs its own
-> power duty-cycling for background BLE scanning, and the SDK never stops the radio in
-> steady state (stopping it would unregister the kernel scan filter and break
-> terminated-app wake-up). Therefore `scanPrecision` on iOS does **not** change the radio
-> duty cycle — it only controls the **sync cadence** and the **location accuracy**. (The
-> per-precision scan/pause duty cycle is real on Android.)
+The SDK keeps the CoreBluetooth scan filter registered across precision profiles.
+iOS schedules radio activity. These timer intervals are targets while the app can execute.
 
-**Available Configuration Options:**
+| Profile | Sync timer | CoreLocation desired accuracy |
+| --- | --- | --- |
+| `.high` (default) | 15 s | 10 m |
+| `.medium` | 60 s | 10 m |
+| `.low` | 60 s | 100 m |
 
-- **Scan Precision** (`scanPrecision`) — on iOS, affects sync cadence and location accuracy only; the radio is always continuous
-  - `.high` — 15s sync interval, 10m location accuracy (most frequent sync, higher battery usage). **Default.**
-  - `.medium` — 60s sync interval, 10m location accuracy (balanced)
-  - `.low` — 60s sync interval, 100m location accuracy (battery efficient)
-
-| Precision | BLE Radio (iOS)        | Sync Interval | Location Accuracy |
-|-----------|------------------------|---------------|-------------------|
-| **High**  | Continuous             | 15s           | 10m               |
-| **Medium**| Continuous             | 60s           | 10m               |
-| **Low**   | Continuous             | 60s           | 100m              |
+Desired accuracy is a request to CoreLocation. It cannot change the accuracy of an
+existing cached position or override the user's Precise Location setting.
 
 - **Retry Queue Size** (`maxQueuedPayloads`)
   - `.small` - 50 failed batches
@@ -782,11 +768,7 @@ BeAroundSDK.shared.configure(
   - `.large` - 200 failed batches
   - `.xlarge` - 500 failed batches
 
-**How it works (iOS):**
-- The BLE radio is registered with iOS and scans continuously in every precision — iOS handles its own background power duty-cycling.
-- `scanPrecision` selects the sync cadence (how often detected beacons are flushed to the API) and the CoreLocation accuracy used by the precision-location fix.
-- No need to configure separate foreground/background intervals — the SDK handles transitions automatically.
-- Failed API requests are queued for retry based on `maxQueuedPayloads` setting (each batch contains all beacons from one sync).
+The SDK handles foreground and background transitions and queues failed batches for retry.
 
 #### Bluetooth Metadata
 
@@ -896,7 +878,7 @@ The SDK automatically collects comprehensive device information (see the [API Pa
 - Platform (`ios`)
 - App ID (Bundle identifier)
 - Build number
-- Technology (`ios-native`, or `react-native`/`flutter` when set by a wrapper)
+- Technology (`ios-native`, or a wrapper value such as `unity`, `react-native` or `flutter`)
 
 #### Device Information
 - Stable device ID (Keychain UUID — **not** IDFA/IDFV)
@@ -915,7 +897,7 @@ The SDK automatically collects comprehensive device information (see the [API Pa
 - App state (foreground/background), app uptime, cold start detection
 - Device name, system language, thermal state, system uptime
 
-The SDK reports the device's **cached** location fix — the one CoreLocation already holds; it never starts a location request of its own. The IDFA is collected **only** when the host app opts in and the user authorises tracking — see [Advertising identifier](#advertising-identifier-idfa--optional). The advertising identifier, the location and the Wi-Fi observations can each be turned off at `configure(...)` time — see [Controlling what the SDK collects](#controlling-what-the-sdk-collects).
+See [Location and beacon detection](#location-and-beacon-detection) for cached coordinates and visit sampling. The [advertising identifier](#advertising-identifier-idfa--optional) requires tracking authorization. [Collection settings](#controlling-what-the-sdk-collects) control each signal separately.
 
 ### Beacon Data Model
 
@@ -976,43 +958,16 @@ struct BeaconMetadata {
 
 ### Background Behavior
 
-The SDK intelligently manages background operation:
-
-1. **Foreground**: Uses configured mode (periodic or continuous)
-2. **Background**: Automatically switches to continuous mode
-3. **Background Ranging**: Triggers sync when beacons detected
-4. **Return to Foreground**: Restores original configuration
-
-Background tasks are managed with `UIBackgroundTaskIdentifier` to ensure data syncs even when backgrounded.
+When the app moves to the background, iOS controls the time available for scanning
+and synchronization. To verify continuity, compare native scan and sync timestamps before
+and after resuming the app.
 
 ### Terminated App Detection
 
-The SDK runs a **hybrid two-eye model** — each "eye" is an independent wake-up path. The host app picks which eyes to enable based on its permission posture and force-quit-survival needs.
-
-| | Bluetooth eye (Path A) | Location eye (Path B) |
-|---|---|---|
-| Permission required | Bluetooth | Location **Always** + Bluetooth |
-| Foreground detection | ✅ | ✅ |
-| Background detection | ✅ | ✅ |
-| App killed by **iOS** (memory/battery pressure) | ✅ via `willRestoreState` | ✅ via `didEnterRegion` |
-| App killed by **user** (swipe-up in app switcher) | ❌ iOS purges BT state restoration | ✅ Region monitoring persists |
-| Battery cost | Low (BLE filter) | Low (kernel region monitoring) |
-| Privacy footprint | Bluetooth only | Bluetooth + Location prompt |
-
-> **Empirical note (v3.0):** A live capture from `bluetoothd` on a real iPhone confirmed that after the user manually force-quits the app via swipe-up, iOS removes the SDK's BLE scan filter from the kernel — `won't resurrect. Reason: killed by user`. The Bluetooth eye alone cannot survive that gesture. The Location eye remains the only path that survives a user force-quit, because CLBeaconRegion monitoring is registered with `locationd` and persists independently.
-
-**Recommended posture:**
-
-- **Privacy-first apps** that cannot ask for Location: ship with the Bluetooth eye only. Document to users that the app must not be swipe-up'd from the app switcher (system-initiated termination still wakes it).
-- **Apps that need bulletproof wake-up:** opt into the Location eye via `BeAroundSDK.shared.requestLocationAuthorization(.always)`. The SDK keeps both eyes running side-by-side — whichever path fires first triggers ingest.
-
-```swift
-// Opt into the Location eye (force-quit survival)
-BeAroundSDK.shared.requestLocationAuthorization(.always)
-
-// Then start scanning. Both eyes will run if their permissions are granted.
-BeAroundSDK.shared.startScanning()
-```
+The SDK supports two ways for iOS to relaunch an app after **system termination**.
+A Bluetooth advertisement can trigger CoreBluetooth restoration. A monitored iBeacon
+region entry can trigger CoreLocation delivery. Configure the paths that fit your app.
+A manual force-quit is a separate case. See [Known Limitations](#known-limitations).
 
 #### Path A — Bluetooth-only (Location off or denied)
 
@@ -1029,23 +984,23 @@ Uses `CBCentralManager` state preservation & restoration over the `bluetooth-cen
 
 **How it works:**
 - iOS keeps a low-power BLE scan filtered by the Bearound service UUID running while the app is suspended or terminated
-- When a matching advertisement is seen, iOS relaunches the app in background and provides `launchOptions[.bluetoothCentrals]`
+- When a matching advertisement is seen, iOS can relaunch the app in the background and provide `launchOptions[.bluetoothCentrals]`
 - The SDK receives `centralManager(_:willRestoreState:)`, switches to ACTIVE scan mode, and fires `didEnterBluetoothZone()` on the delegate
 
 #### Path B — CoreLocation Region Monitoring (Location authorized)
 
-Uses iBeacon region monitoring. **Requires "Always" Location permission.**
+The SDK uses iBeacon region monitoring with **Always** authorization and **Precise Location**.
 
 **Host app requirements:**
 1. `location` in `UIBackgroundModes` (and `fetch` for periodic sync)
 2. `NSLocationAlwaysAndWhenInUseUsageDescription` + `NSLocationWhenInUseUsageDescription` in Info.plist
-3. User grants "Always" permission (not "When In Use")
+3. User grants Always and enables Precise Location on iOS 14 or later
 4. Background App Refresh enabled in device Settings
 
 **How it works:**
 - CoreLocation monitors beacon regions at the kernel level even with the app terminated
-- When a beacon region is entered, iOS wakes the app and provides `launchOptions[.location]`
-- The SDK has ~30 seconds to scan, sync, and then may be suspended again
+- When a beacon region is entered, iOS can wake the app and provide `launchOptions[.location]`
+- The SDK can scan and sync during the time iOS allows before suspending the app again
 
 #### Monitored regions and the 20-region limit
 
@@ -1103,36 +1058,11 @@ struct MyApp: App {
 
 #### Testing terminated app detection
 
-**Path A (Bluetooth-only):**
-1. Install the app, open it once
-2. Grant Bluetooth permission. **Deny Location** (to prove independence)
-3. Tap **Start Scanning** in the app
-4. Close the app via swipe-up in the app switcher
-5. Move away from the beacon for ~1 minute
-6. Walk back into beacon range
-7. In Console.app (filter by your app name), expect to see:
-   - `App launched due to BLUETOOTH event (state restoration)`
-   - `[BluetoothManager] State restoration triggered (BT wake-up path)`
-   - `[BluetoothManager] Restored: was scanning for BEAD service UUID — will enter ACTIVE mode`
-   - `didEnterBluetoothZone()` firing on the delegate
-8. Latency: typically 10–30s in background, can be longer under battery/memory pressure
-
-**Path B (CoreLocation Region Monitoring):**
-1. Grant **"Always"** location permission
-2. Ensure Background App Refresh is enabled (Settings > General > Background App Refresh)
-3. Tap **Start Scanning** in the app
-4. Close the app completely
-5. Walk near a beacon
-6. In Console.app, expect:
-   - `App launched due to LOCATION event (beacon region entry)`
-   - `Entered beacon region`
-   - Beacons being detected and synced
-
-**Important notes (apply to both paths):**
-- iOS may delay the wake-up — not instant by design
-- Low Power Mode dramatically reduces background wake-up frequency
-- iOS rate-limits how often it will wake your app
-- **Force-quit by the user (swipe up) purges Path A's BLE state restoration from the kernel.** Only Path B (CoreLocation region monitoring) survives this gesture. Apps that need force-quit-survival must enable the Location eye via `requestLocationAuthorization(.always)`.
+1. Use a physical iPhone and a beacon advertising the Bearound service. Start scanning and confirm a foreground sighting.
+2. Test CoreBluetooth with Bluetooth allowed and Location denied. Background the app and record the time of a new advertisement.
+3. Test CoreLocation separately with Always, Precise Location and Background App Refresh enabled. Leave the monitored region and re-enter it.
+4. Check the native launch reason, restoration or region callback, and upload result. Count a relaunch only if the process actually restarted. A callback in the original process demonstrates background operation.
+5. Test manual force-quit separately. Reopen the app before repeating the other scenarios.
 
 ### Error Handling & Retry Logic
 
@@ -1216,12 +1146,12 @@ The SDK logs important events with tag `[BeAroundSDK]`:
 
 ### Security & Privacy
 
-- Requires explicit user permission for location and Bluetooth
+- The SDK checks Bluetooth and Location authorization separately. Bluetooth-only detection can run with Location denied.
 - Respects iOS privacy guidelines
 - Ships Apple's **Privacy Manifest** (`PrivacyInfo.xcprivacy`) inside the framework — bundled automatically, no action needed by your app
 - All beacon data is transmitted to the Bearound ingest endpoint — **`https://ingest.bearound.io`**, hardcoded in the SDK (not configurable) — with business token authentication
 - Authorization header sent as `Authorization: {businessToken}` (no Bearer prefix)
-- No local data storage by default
+- Configuration and pending observation batches can persist locally across launches.
 - Identity is a per-app stable device id (Keychain UUID), never the IDFA. The IDFA is reported only as an **opt-in** extra, after the user authorises tracking
 - The advertising identifier, the device location and the Wi-Fi observations can each be switched off at `configure(...)` time — see [Controlling what the SDK collects](#controlling-what-the-sdk-collects). A switch turned off means the value is never read, and the choice survives background relaunches
 - Comprehensive device telemetry for analytics
@@ -1229,10 +1159,15 @@ The SDK logs important events with tag `[BeAroundSDK]`:
 ### Testing
 
 #### Requirements
-- Physical iOS device with iOS 13+ (recommended) or Simulator
-- Physical BLE beacons or beacon simulator (nRF Connect)
-- Location "Always" permission for background testing
-- Bluetooth enabled (if using metadata scanning)
+
+Use a physical iPhone and a known beacon to verify radio reception. The simulator can test
+permission handling and bridge responses. Check each case on the device.
+
+1. Allow Bluetooth and deny Location. Verify beacon callbacks for supported advertisements and inspect a newly generated payload for the absence of coordinates.
+2. Grant When In Use with Precise Location. Verify foreground ranging. Check `location.timestamp` when a cached fix is available.
+3. Turn off Precise Location, then revoke Location in Settings. Check readiness and inspect new payloads after each change.
+4. Repeat with `collectLocation: false`. Check that the top-level `location` block is absent even if the app has a cached fix.
+5. For background monitoring, enable Always and Precise Location and follow [Testing terminated app detection](#testing-terminated-app-detection).
 
 #### Test Checklist
 - [ ] Foreground beacon detection
@@ -1248,7 +1183,7 @@ The SDK logs important events with tag `[BeAroundSDK]`:
 
 ### How It Works
 
-1. **Beacon Detection**: Uses CoreLocation's region monitoring and ranging
+1. **Beacon detection** uses CoreBluetooth and, when authorized, CoreLocation ranging and region monitoring.
 2. **Metadata Collection**: Optional CoreBluetooth scanning for enhanced data
 3. **Data Aggregation**: Collects beacons and enriches with metadata
 4. **Automatic Sync**: Sends beacon batches to API at configured intervals
@@ -1328,7 +1263,7 @@ Creates `build/BearoundSDK.xcframework` with:
 - `ios-arm64` - Physical devices
 - `ios-arm64_x86_64-simulator` - Simulators (Intel + Apple Silicon)
 
-The framework can be distributed via CocoaPods, SPM, or manual integration.
+Use CocoaPods or embed the resulting XCFramework manually.
 
 ### API Payload Format
 
@@ -1408,7 +1343,9 @@ The SDK sends `POST https://ingest.bearound.io/ingest` (header `Authorization: {
 
 Field notes (verified against `APIClient.swift` / `DeviceInfoCollector.swift`):
 
-- **`device.deviceId`** — stable per-app Keychain UUID; **not** IDFA/IDFV. The `location` block and `device.permissions.advertisingId` appear only when the host opts into Wi-Fi observations and tracking authorisation, respectively.
+- **`device.deviceId`** is a per-app Keychain UUID.
+- **`location`** depends on `collectLocation` and an available position. Wi-Fi collection is independent.
+- **`device.permissions.advertisingId`** requires `collectAdvertisingId` and tracking authorization.
 - **`device.pushToken` / `device.apnsEnvironment`** — APNs token (hex) and target environment (`sandbox`/`production`). `pushToken` is present only while it still needs syncing: sent once, re-sent on token rotation or after the 7-day heartbeat.
 - **`device.permissions`** — location: `not_determined` / `restricted` / `denied` / `authorized_always` / `authorized_when_in_use`; bluetooth: `powered_on` / `powered_off`; `locationAccuracy` (`full`/`reduced`) present only when location is authorized.
 - **`syncTrigger`** — what caused this upload. Values include `register` (device registration, `beacons: []`), `precision_high_timer` / `precision_medium_timer` / `precision_low_timer`, `bluetooth_zone_enter`, `ble_detection`, `first_valid_beacon`, `display_on`, `background_ranging_complete`, `background_fetch`, `bg_task_refresh`, `bg_task_processing`, `silent_push`, `retry_drain`, `stop_scanning`.
@@ -1452,8 +1389,7 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
         )
         BeAroundSDK.shared.setUserProperties(properties)
 
-        // Opt into the Location eye (force-quit survival) — optional
-        BeAroundSDK.shared.requestLocationAuthorization(.always)
+        // Request Always separately when the user enables background region monitoring.
 
         // Set delegate, then start scanning
         BeAroundSDK.shared.delegate = self
@@ -1511,19 +1447,9 @@ extension AppDelegate: BeAroundSDKDelegate {
 
 ## Known Limitations
 
-Terminated-app detection **works** (see [Terminated App Detection](#terminated-app-detection)) — the real limitations are narrower:
-
-- **User force-quit (swipe-up in the app switcher) kills the Bluetooth eye.** iOS purges the CoreBluetooth state-restoration scan filter from the kernel when the user explicitly terminates the app (confirmed empirically via `bluetoothd`: `won't resurrect. Reason: killed by user`). The Bluetooth eye stays offline until the next manual launch. Termination **by iOS** (memory/battery pressure) does *not* have this effect — state restoration survives it.
-- **The Location eye survives force-quit — but requires Location "Always"** (Path B). `CLBeaconRegion` monitoring is registered with `locationd` and persists across force-quit. Opt in via `BeAroundSDK.shared.requestLocationAuthorization(.always)`; "When In Use" is not enough for terminated-app wake-up.
-- **Precise Location off (iOS 14+) disables the Location eye entirely** — reduced accuracy turns off all beacon APIs (ranging and region monitoring). The Bluetooth eye is unaffected.
-- **Background wake-ups are not instant.** iOS batches and rate-limits them (typically 10–30s, longer under battery/memory pressure); Low Power Mode reduces the frequency further.
-
-| Scenario | Bluetooth eye (Path A) | Location eye (Path B, "Always") |
-|----------|------------------------|---------------------------------|
-| App in foreground | ✅ | ✅ |
-| App in background | ✅ | ✅ |
-| App terminated **by iOS** | ✅ (state restoration) | ✅ (region monitoring) |
-| App force-quit **by the user** | ❌ | ✅ |
+- **Manual force-quit** can suppress background execution until the user reopens the app. Apple describes [background execution limits](https://developer.apple.com/forums/thread/685525) and warns that exceptions can change. Avoid promising relaunch after a swipe-up.
+- **System termination** can allow CoreBluetooth restoration or a monitored region event to relaunch the app. Timing depends on iOS, radio conditions and background settings.
+- **Reduced accuracy** disables CoreLocation beacon ranging and region monitoring. See [Location and beacon detection](#location-and-beacon-detection).
 
 ### Support
 
