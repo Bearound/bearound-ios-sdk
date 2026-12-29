@@ -205,6 +205,7 @@ public class BeAroundSDK {
     private var sdkInfo: SDKInfo?
     private var userProperties: UserProperties?
 
+    private let notificationPermissions: NotificationPermissionCache
     private lazy var deviceInfoCollector = DeviceInfoCollector(isColdStart: true)
     private let beaconManager = BeaconManager()
     /// GPS visit detection (CLVisit + environment geofences). Created on main next to the
@@ -291,7 +292,9 @@ public class BeAroundSDK {
 
     // MARK: - Initialization
 
-    private init(preparePlatform: Bool = true, storage: OfflineBatchStorage = .shared) {
+    private init(preparePlatform: Bool = true, storage: OfflineBatchStorage = .shared,
+                 notificationPermissions: NotificationPermissionCache = .shared) {
+        self.notificationPermissions = notificationPermissions
         offlineBatchStorage = storage
         guard preparePlatform else { return }
         _ = deviceInfoCollector
@@ -913,7 +916,9 @@ public class BeAroundSDK {
         // deferred uploads, retry backlog) ships NOW instead of waiting the first
         // timer tick (+15/60s). Kills the "events only arrive when I open the
         // app... minutes later" symptom; also drains the persisted retry queue.
-        requestSync(reason: "foreground_flush")
+        notificationPermissions.refresh { [weak self] in
+            self?.requestSync(reason: "foreground_flush")
+        }
     }
 
     // MARK: - Public API
@@ -1401,7 +1406,8 @@ public class BeAroundSDK {
     #if DEBUG
     internal static func samplingTransportFixture(configuration: SDKConfiguration, client: APIClient,
         storage: OfflineBatchStorage, withRuntime: Bool = true) -> BeAroundSDK {
-        let sdk = BeAroundSDK(preparePlatform: false, storage: storage)
+        let sdk = BeAroundSDK(preparePlatform: false, storage: storage,
+            notificationPermissions: NotificationPermissionCache(center: NotificationCenter()) { $0(.notDetermined) })
         sdk.samplingFixture = true
         sdk.configuration = configuration
         sdk.apiClient = client

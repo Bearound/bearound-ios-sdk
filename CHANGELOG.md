@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.18.1] - 2026-12-29
+
+### Fixed
+- Ao voltar dos Ajustes do iOS ou responder ao pedido de autorização, o SDK atualiza a
+  permissão de notificações informada nos próximos envios e relatórios de erro. A mudança
+  vale tanto para ativar como para desativar as notificações, sem reiniciar o aplicativo.
+
 ## [3.18.0] - 2026-10-19
 
 ### Changed
