@@ -108,6 +108,20 @@ struct ContentView: View {
                                 .font(.caption)
                                 .fontWeight(.medium)
                                 .foregroundColor(notificationPermissionColor)
+                            Button("Ajustes") {
+                                let destination: String
+                                if #available(iOS 16.0, *) {
+                                    destination = UIApplication.openNotificationSettingsURLString
+                                } else {
+                                    destination = UIApplication.openSettingsURLString
+                                }
+                                if let url = URL(string: destination) {
+                                    UIApplication.shared.open(url)
+                                }
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+                            .accessibilityLabel("Abrir ajustes de notificações deste app")
                         }
                     }
                     .padding(12)

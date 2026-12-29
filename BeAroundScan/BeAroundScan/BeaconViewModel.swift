@@ -642,6 +642,7 @@ class BeaconViewModel: NSObject, ObservableObject, BeAroundSDKDelegate {
     @objc private func appDidBecomeActive() {
         // The user opened the app — the terminated-relaunch window is over.
         launchedFromTerminated = false
+        checkNotificationStatus()
     }
 
     @objc private func appDidEnterBackground() {
