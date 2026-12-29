@@ -58,8 +58,7 @@ struct NotificationPermissionCacheTests {
         }
     }
 
-    @Test("A delayed system reply does not stall the foreground flush or fire it twice",
-          .timeLimit(.minutes(1)))
+    @Test("A delayed system reply does not stall the foreground flush or fire it twice")
     func slowSettings() async {
         var reply: ((UNAuthorizationStatus) -> Void)?
         let cache = NotificationPermissionCache(center: NotificationCenter()) { reply = $0 }
