@@ -12,7 +12,6 @@ import Network
 import SystemConfiguration
 import SystemConfiguration.CaptiveNetwork
 import UIKit
-import UserNotifications
 
 final class DeviceInfoCollector: @unchecked Sendable {
 	private let appStartTime: Date
@@ -54,11 +53,7 @@ final class DeviceInfoCollector: @unchecked Sendable {
 	private let staticScreenWidth: Int
 	private let staticScreenHeight: Int
 
-	private var cachedNotificationPermission: String = "not_determined"
-
-	private let permissionLock = NSLock()
-
-	private var permissionCacheReady = false
+	private let notificationPermissions = NotificationPermissionCache.shared
 
 	init(isColdStart: Bool = true) {
 		appStartTime = Date()
@@ -71,44 +66,6 @@ final class DeviceInfoCollector: @unchecked Sendable {
 		let screen = UIScreen.main
 		staticScreenWidth = Int(screen.bounds.width * screen.scale)
 		staticScreenHeight = Int(screen.bounds.height * screen.scale)
-
-		Task {
-			await updateNotificationPermissionCache()
-		}
-	}
-
-	@available(iOS 13.0.0, *)
-	private func updateNotificationPermissionCache() async {
-		let settings = await UNUserNotificationCenter.current().notificationSettings()
-
-		let status =
-			switch settings.authorizationStatus {
-			case .authorized:
-				"authorized"
-			case .denied:
-				"denied"
-			case .notDetermined:
-				"not_determined"
-			case .provisional:
-				"provisional"
-			case .ephemeral:
-				"ephemeral"
-			@unknown default:
-				"unknown"
-			}
-
-		// Dispatch to sync context to safely use NSLock (Swift 6 compatibility)
-		DispatchQueue.main.async { [weak self] in
-			self?.updateCachedPermission(status)
-		}
-	}
-	
-	/// Thread-safe update of cached permission (must be called from sync context)
-	private func updateCachedPermission(_ status: String) {
-		permissionLock.lock()
-		cachedNotificationPermission = status
-		permissionCacheReady = true
-		permissionLock.unlock()
 	}
 
 	func collectDeviceInfo(
@@ -117,14 +74,6 @@ final class DeviceInfoCollector: @unchecked Sendable {
 		appInForeground: Bool
 	) -> UserDevice {
 		DiagnosticsStore.shared.recordComplementaryRead(fresh: true)
-		permissionLock.lock()
-		let notificationPermission = cachedNotificationPermission
-		let isCacheReady = permissionCacheReady
-		permissionLock.unlock()
-
-		if !isCacheReady {
-			print("BeAroundSDK: Notification permission cache not ready yet, using default value")
-		}
 
 		// What the host allows us to collect. Read once per payload so a reconfigure lands on
 		// the next one instead of mid-build.
@@ -154,7 +103,7 @@ final class DeviceInfoCollector: @unchecked Sendable {
 			isCharging: isCharging(),
 			bluetoothState: bluetoothState,
 			locationPermission: locationPermissionString(locationPermission),
-			notificationsPermission: notificationPermission,
+			notificationsPermission: notificationPermissions.value,
 			networkType: networkType(),
 			cellularGeneration: cellularGeneration(),
 			ramTotalMb: ramTotalMb(),

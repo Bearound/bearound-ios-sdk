@@ -450,7 +450,8 @@ struct AdaptiveSamplingDiagnosticsTests {
             #expect(live.contextID == first.contextID && archive.contextID == first.contextID)
             #expect(live.sampling?.observedFrom == base + 5_000 && live.sampling?.observedTo == base + 5_000)
             let row = try #require(live.originalPayload["beacons"]?.array?.first?.object)
-            let bucket = try #require(archive.originalPayload["beacons"]?.array?.first?.object?["temporalBuckets"]?.array?.first?.object)
+            // The second observation can cross a 10-second boundary. The archive is chronological.
+            let bucket = try #require(archive.originalPayload["beacons"]?.array?.first?.object?["temporalBuckets"]?.array?.last?.object)
             #expect(row["sampleId"] == bucket["lastSampleId"] && row["bucketId"] == bucket["bucketId"])
             #expect(runtime.diagnostics.uniqueSamples == 2)
             #expect(AdaptiveSamplingRuntime.isCurrentLive(live, at: clock(30_000)))
